@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Stickman Duel — 1v1 Multiplayer</title>
+<style>
+  html,body{height:100%;margin:0;background:#0b0b0f;color:#eee;font-family:system-ui,-apple-system,Segoe UI,Roboto,'Hiragino Kaku Gothic ProN',sans-serif}
+  #wrap{display:flex;height:100%;align-items:center;justify-content:center;position:relative}
+  canvas{background:linear-gradient(#151515,#0f1220);border-radius:12px;box-shadow:0 6px 30px rgba(0,0,0,0.6)}
+  .controls{position:fixed;left:12px;bottom:12px;width:38%;max-width:260px;display:flex;gap:8px;align-items:center}
+  .dpad{display:grid;grid-template-columns:48px 48px;grid-template-rows:48px 48px;gap:6px}
+  .btn{width:48px;height:48px;border-radius:8px;background:rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;font-weight:700;color:#dfe;user-select:none;touch-action:manipulation}
+  .btn:active{background:rgba(255,255,255,0.12)}
+  .attack-area{position:fixed;right:12px;bottom:20px;width:120px;display:flex;justify-content:center}
+  .attack{width:120px;height:120px;border-radius:60px;background:linear-gradient(180deg,#ff6b6b,#ff3b3b);display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;color:white;box-shadow:0 8px 24px rgba(255,59,59,0.25)}
+  .hud{position:fixed;left:12px;top:12px;color:#cfe;}
+  .hud div{margin-bottom:6px}
+  .item-slot{display:flex;gap:8px;margin-top:4px;}
+  .item{width:40px;height:40px;border-radius:6px;background:rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;user-select:none}
+  .item.selected{border:2px solid yellow}
+  #startBtn,#multiplayerBtn{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:16px 32px;font-size:24px;background:#44a;color:#fff;border:none;border-radius:12px;cursor:pointer;margin-top:0;display:block;}
+  #multiplayerBtn{margin-top:60px;}
+  #resultScreen{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:24px 48px;font-size:24px;background:#222;color:#fff;border-radius:12px;text-align:center;display:none;}
+  @media(min-width:900px){.controls{left:24px;bottom:24px}.attack-area{right:24px;bottom:28px}}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1400" height="540"></canvas>
+  <button id="startBtn">PLAY (Single)</button>
+  <button id="multiplayerBtn">PLAY (Multiplayer)</button>
+  <div id="resultScreen">
+    <div id="resultText"></div>
+    <button id="restartBtn">BACK TO MENU</button>
+  </div>
+</div>
+<div class="hud">
+  <div id="score">Player 0 - 0 Opponent</div>
+  <div id="info">Arrow keys or touch arrows to move. Attack and Item buttons on right.</div>
+  <div id="health">Player HP: 100 | Opponent HP: 100</div>
+  <div class="item-slot" id="itemSlot">
+    <div class="item selected" data-type="heal">HEAL x3</div>
+    <div class="item" data-type="bullet">BULLET x2</div>
+    <div class="item" data-type="bow">BOW ∞</div>
+  </div>
+</div>
+<div class="controls" id="controls">
+  <div class="dpad">
+    <div class="btn" id="up">↑</div>
+    <div class="btn" id="right">→</div>
+    <div class="btn" id="left">←</div>
+    <div class="btn" id="down">↓</div>
+  </div>
+</div>
+<div class="attack-area"><div class="attack" id="attackBtn">ATTACK</div></div>
+<div class="attack-area" style="right:150px;"><div class="attack" id="itemBtn">USE ITEM</div></div>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const GROUND_Y = H - 80;
+const PLAYER_SPEED = 3.2;
+const ATTACK_RANGE = 50;
+const input = { left:false, right:false, up:false, down:false, attack:false, item:false };
+let gameActive=false;
+let multiplayer=false;
+let opponent = null;
+
+const startBtn=document.getElementById('startBtn');
+const multiplayerBtn=document.getElementById('multiplayerBtn');
+const resultScreen=document.getElementById('resultScreen');
+const resultText=document.getElementById('resultText');
+const restartBtn=document.getElementById('restartBtn');
+
+startBtn.addEventListener('click',()=>{ 
+  multiplayer=false;
+  opponent = {name:'AI',x:W-180,y:GROUND_Y,vx:0,vy:0,width:36,height:60,dir:-1,hp:100,maxHp:100,cooldown:0};
+  gameActive=true; 
+  startBtn.style.display='none';
+  multiplayerBtn.style.display='none';
+});
+
+multiplayerBtn.addEventListener('click',()=>{
+  multiplayer=true;
+  connectMultiplayer();
+  gameActive=true;
+  startBtn.style.display='none';
+  multiplayerBtn.style.display='none';
+});
+
+restartBtn.addEventListener('click',()=>{ location.reload(); });
+
+function createFighter(x,name){ return {name,x,y:GROUND_Y,vx:0,vy:0,width:36,height:60,dir:1,hp:100,maxHp:100,cooldown:0}; }
+const player = createFighter(180,'Player');
+const items = {heal:3, bullet:2, bow:Infinity};
+let selectedItem='heal';
+const arrows=[];
+
+// Item selection
+document.querySelectorAll('.item').forEach(el=>{
+  el.addEventListener('click',()=>{
+    document.querySelectorAll('.item').forEach(i=>i.classList.remove('selected'));
+    el.classList.add('selected');
+    selectedItem=el.dataset.type;
+  });
+});
+
+// --- Multiplayer placeholder ---
+function connectMultiplayer(){
+  // GitHub Pages上ではWebSocketサーバは使えないので、
+  // 仮実装としてローカルAIをOpponentとして使う
+  opponent = {name:'Opponent',x:W-180,y:GROUND_Y,vx:0,vy:0,width:36,height:60,dir:-1,hp:100,maxHp:100,cooldown:0};
+}
+
+function drawFighter(f,isPlayer){
+  const x=f.x,y=f.y;
+  ctx.beginPath(); ctx.ellipse(x,y+26,24,8,0,0,Math.PI*2); ctx.fillStyle='rgba(0,0,0,0.45)'; ctx.fill();
+  ctx.save(); ctx.translate(x,y);
+  ctx.fillStyle=isPlayer?'#88d8b0':'#e8c87c'; ctx.fillRect(-f.width/2,-f.height,f.width,f.height);
+  ctx.beginPath(); ctx.arc(0,-f.height-12,12,0,Math.PI*2); ctx.fillStyle='rgba(255,255,255,0.95)'; ctx.fill();
+  ctx.restore();
+}
+
+function drawArrows(){ ctx.fillStyle='orange'; arrows.forEach(a=>ctx.fillRect(a.x-4,a.y-4,8,8)); }
+
+function updatePlayer(){
+  if(!gameActive) return;
+  if(input.left){ player.x-=PLAYER_SPEED; player.dir=-1; }
+  if(input.right){ player.x+=PLAYER_SPEED; player.dir=1; }
+  player.x=Math.max(0,Math.min(W,player.x));
+  if(input.attack && player.cooldown<=0){
+    if(Math.abs(player.x-opponent.x)<=ATTACK_RANGE){ opponent.hp=Math.max(0,opponent.hp-10); }
+    player.cooldown=30;
+  }
+  if(input.item){ useItem(); input.item=false; }
+  if(player.cooldown>0) player.cooldown--;
+}
+
+function updateOpponent(){
+  if(!gameActive) return;
+  if(!multiplayer){
+    const dx = player.x - opponent.x;
+    if(Math.abs(dx)>ATTACK_RANGE){ opponent.x += Math.sign(dx)*2.5; opponent.dir = Math.sign(dx); }
+    if(Math.abs(dx)<ATTACK_RANGE && opponent.cooldown<=0){ player.hp=Math.max(0,player.hp-12); opponent.cooldown=40; }
+    if(opponent.cooldown>0) opponent.cooldown--;
+  } else {
+    // Placeholder: Multiplayer update would go here
+  }
+}
+
+function useItem(){
+  if(selectedItem==='heal' && items.heal>0){ player.hp=Math.min(player.maxHp,player.hp+25); items.heal--; document.querySelector('[data-type=heal]').innerText=`HEAL x${items.heal}`; }
+  else if(selectedItem==='bullet' && items.bullet>0){ if(Math.abs(opponent.x-player.x)<300){ opponent.hp=Math.max(0,opponent.hp-40); } items.bullet--; document.querySelector('[data-type=bullet]').innerText=`BULLET x${items.bullet}`; }
+  else if(selectedItem==='bow' && player.cooldown<=0){ arrows.push({x:player.x,y:player.y-40,vx:player.dir*6,vy:-3}); player.cooldown=60; }
+}
+
+function updateArrows(){
+  for(let i=arrows.length-1;i>=0;i--){
+    let a=arrows[i]; a.x+=a.vx; a.y+=a.vy; a.vy+=0.2;
+    if(a.x>W||a.x<0||a.y>GROUND_Y){ arrows.splice(i,1); continue; }
+    if(Math.abs(a.x-opponent.x)<20 && Math.abs(a.y-opponent.y)<40){ opponent.hp=Math.max(0,opponent.hp-20); arrows.splice(i,1); }
+  }
+}
+
+function render(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='rgba(30,30,40,1)'; ctx.fillRect(0,GROUND_Y+10,W,H-GROUND_Y-10);
+  drawFighter(player,true);
+  if(opponent) drawFighter(opponent,false);
+  drawArrows();
+  if(opponent) document.getElementById('health').innerText=`Player HP: ${player.hp} | Opponent HP: ${opponent.hp}`;
+  if(opponent && (player.hp<=0 || opponent.hp<=0)){ endGame(); }
+}
+
+function endGame(){
+  gameActive=false;
+  resultScreen.style.display='block';
+  if(player.hp>0) resultText.innerText='YOU WIN!';
+  else resultText.innerText='YOU LOSE!';
+}
+
+function loop(){
+  updatePlayer();
+  updateOpponent();
+  updateArrows();
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
